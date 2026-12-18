@@ -80,7 +80,7 @@ System.register(["react", "@grafana/data", "@grafana/runtime"], (exports) => {
                   if (cancelled) {
                     return;
                   }
-                  setState({ diagram: data, error: null, ready: state.ready });
+                  setState((prev) => ({ diagram: data, error: null, ready: prev.ready }));
                 })
                 .catch(function (err) {
                   if (cancelled) {
@@ -93,7 +93,7 @@ System.register(["react", "@grafana/data", "@grafana/runtime"], (exports) => {
                     setTimeout(load, RETRY_MS);
                     return;
                   }
-                  setState({ diagram: null, error: err && err.statusText ? err.statusText : "the topology is not available", ready: state.ready });
+                  setState((prev) => ({ diagram: null, error: err && err.statusText ? err.statusText : "the topology is not available", ready: prev.ready }));
                 });
             }
 
@@ -114,7 +114,7 @@ System.register(["react", "@grafana/data", "@grafana/runtime"], (exports) => {
               if (!event.data || event.data.type !== "siterm-topology-ready") {
                 return;
               }
-              setState({ diagram: state.diagram, error: null, ready: true });
+              setState((prev) => ({ diagram: prev.diagram, error: null, ready: true }));
             }
             window.addEventListener("message", onReady);
             return function () {
@@ -143,7 +143,7 @@ System.register(["react", "@grafana/data", "@grafana/runtime"], (exports) => {
           ref: frame,
           // The frame may load before this panel mounts, so its load event is the reliable signal.
           onLoad: function () {
-            setState({ diagram: state.diagram, error: null, ready: true });
+            setState((prev) => ({ diagram: prev.diagram, error: null, ready: true }));
           },
           style: { display: "block", width: "100%", height: "100%", border: "0", background: "#f4f5f7" },
         });
