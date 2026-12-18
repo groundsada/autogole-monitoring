@@ -15,7 +15,9 @@
         height: 100%;
       }
       #status {
-        font: 12px ui-monospace, monospace;
+        font:
+          12px ui-monospace,
+          monospace;
         color: #5b6474;
         padding: 8px;
       }
@@ -48,7 +50,10 @@
             .then(function (diagram) {
               status.remove();
               window.SiteRMTopology.receive(diagram);
-              window.parent.postMessage({ type: "siterm-topology-rendered" }, window.location.origin);
+              window.parent.postMessage(
+                { type: "siterm-topology-rendered" },
+                window.location.origin,
+              );
             })
             .catch(function (error) {
               attempt += 1;
@@ -58,7 +63,8 @@
                 setTimeout(load, 10000);
                 return;
               }
-              status.textContent = "the topology is not available (" + error.message + ")";
+              status.textContent =
+                "the topology is not available (" + error.message + ")";
             });
         }
         load();
