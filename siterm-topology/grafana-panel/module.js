@@ -5,13 +5,16 @@
 // SiteRM frontends with its own tokens) and handed to the viewer, which runs in the plugin's own
 // frame. The frame is a static plugin asset, so it is same-origin with Grafana and the proxy's
 // script restrictions do not apply to it.
-System.register(["react", "@grafana/runtime"], (exports) => {
-  var React, runtime;
+System.register(["react", "@grafana/data", "@grafana/runtime"], (exports) => {
+  var React, PanelPlugin, runtime;
 
   return {
     setters: [
       (module) => {
         React = module.default ? Object.assign({}, module, module.default) : module;
+      },
+      (module) => {
+        PanelPlugin = module.PanelPlugin;
       },
       (module) => {
         runtime = module;
@@ -155,7 +158,8 @@ System.register(["react", "@grafana/runtime"], (exports) => {
         uid: "siterm-topology",
       };
 
-      exports.Panel = Panel;
+      // Grafana loads a panel plugin through its "plugin" export.
+      exports.plugin = new PanelPlugin(Panel);
     },
   };
 });
