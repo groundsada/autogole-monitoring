@@ -58,23 +58,14 @@ System.register(["react", "@grafana/data", "@grafana/runtime"], (exports) => {
       var Panel = function (props) {
         var options = props.options || {};
         var frame = React.useRef(null);
-        var diagram = React.useRef(null);
-        var state = React.useState({ error: null, ready: false });
+        var state = React.useState({ diagram: null, error: null, ready: false });
         var setState = state[1];
         var site = options.site || "";
 
         React.useEffect(
           function () {
             var cancelled = false;
-            diagram.current = null;
             var attempt = 0;
-
-            function send() {
-              if (!state.ready || !diagram.current || !frame.current || !frame.current.contentWindow) {
-                return;
-              }
-              frame.current.contentWindow.postMessage({ type: "siterm-topology", diagram: diagram.current }, window.location.origin);
-            }
 
             function load() {
               if (cancelled) {
@@ -87,9 +78,7 @@ System.register(["react", "@grafana/data", "@grafana/runtime"], (exports) => {
                   if (cancelled) {
                     return;
                   }
-                  diagram.current = data;
-                  setState({ error: null, ready: state.ready });
-                  send();
+                  setState({ diagram: data, error: null, ready: state.ready });
                 })
                 .catch(function (err) {
                   if (cancelled) {
@@ -102,7 +91,7 @@ System.register(["react", "@grafana/data", "@grafana/runtime"], (exports) => {
                     setTimeout(load, RETRY_MS);
                     return;
                   }
-                  setState({ error: err && err.statusText ? err.statusText : "the topology is not available", ready: state.ready });
+                  setState({ diagram: null, error: err && err.statusText ? err.statusText : "the topology is not available", ready: state.ready });
                 });
             }
 
@@ -111,44 +100,21 @@ System.register(["react", "@grafana/data", "@grafana/runtime"], (exports) => {
               cancelled = true;
             };
           },
-          [site, options.world, options.path, options.sites, options.view, options.uid, state.ready]
+          [site, options.world, options.path, options.sites, options.view, options.uid]
         );
 
         React.useEffect(
           function () {
-            function onMessage(event) {
-              if (event.origin !== window.location.origin) {
-                return;
-              }
-              if (!event.data || event.data.type !== "siterm-topology-ready") {
-                return;
-              }
-              setState({ error: null, ready: true });
-            }
-            window.addEventListener("message", onMessage);
-            return function () {
-              window.removeEventListener("message", onMessage);
-            };
-          },
-          []
-        );
-
-        React.useEffect(
-          function () {
-            if (!state.ready || !diagram.current || !frame.current || !frame.current.contentWindow) {
+            if (!state.ready || !state.diagram || !frame.current || !frame.current.contentWindow) {
               return;
             }
-            frame.current.contentWindow.postMessage({ type: "siterm-topology", diagram: diagram.current }, window.location.origin);
+            frame.current.contentWindow.postMessage({ type: "siterm-topology", diagram: state.diagram }, window.location.origin);
           },
-          [state.ready, diagram.current]
+          [state.ready, state.diagram]
         );
 
         if (state.error) {
-          return h(
-            "div",
-            { style: { padding: "8px", fontSize: "12px", color: "#d8d9da" } },
-            state.error
-          );
+          return h("div", { style: { padding: "8px", fontSize: "12px", color: "#d8d9da" } }, state.error);
         }
         return h("iframe", {
           src: VIEWER,
@@ -156,7 +122,7 @@ System.register(["react", "@grafana/data", "@grafana/runtime"], (exports) => {
           ref: frame,
           // The frame may load before this panel mounts, so its load event is the reliable signal.
           onLoad: function () {
-            setState({ error: null, ready: true });
+            setState({ diagram: state.diagram, error: null, ready: true });
           },
           style: { display: "block", width: "100%", height: "100%", border: "0", background: "#f4f5f7" },
         });
