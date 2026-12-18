@@ -124,14 +124,27 @@ System.register(["react", "@grafana/data", "@grafana/runtime"], (exports) => {
           []
         );
 
+        // The frame can finish loading before this panel can listen for it, so the diagram is
+        // posted until the frame answers that it drew it.
         React.useEffect(
           function () {
-            if (!state.ready || !state.diagram || !frame.current || !frame.current.contentWindow) {
-              return;
+            if (!state.diagram || !frame.current || !frame.current.contentWindow) {
+              return undefined;
             }
-            frame.current.contentWindow.postMessage({ type: "siterm-topology", diagram: state.diagram }, window.location.origin);
+            var sent = 0;
+            var timer = setInterval(function () {
+              if (!frame.current || !frame.current.contentWindow || sent > 40) {
+                clearInterval(timer);
+                return;
+              }
+              sent += 1;
+              frame.current.contentWindow.postMessage({ type: "siterm-topology", diagram: state.diagram }, window.location.origin);
+            }, 500);
+            return function () {
+              clearInterval(timer);
+            };
           },
-          [state.ready, state.diagram]
+          [state.diagram]
         );
 
         if (state.error) {

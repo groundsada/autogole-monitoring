@@ -29,7 +29,9 @@
         if (!data || data.type !== "siterm-topology") {
           return;
         }
-        window.SiteRMTopology.receive(data.diagram);
+        if (window.SiteRMTopology.receive(data.diagram)) {
+          window.parent.postMessage({ type: "siterm-topology-rendered" }, window.location.origin);
+        }
       });
       window.parent.postMessage({ type: "siterm-topology-ready" }, window.location.origin);
     </script>
