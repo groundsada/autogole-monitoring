@@ -920,16 +920,14 @@ class ModelTopology:
 
     def _fetchModel(self, site, target):
         """Fetch the current model of one site from its Frontend."""
-        status, data = _fetch(target.base, site, target.tokenFile, "models?current=true", "application/json")
-        if status != 200 or not isinstance(data, list) or not data:
+        models = json.loads(_fetch(target.base, site, target.tokenFile, "models?current=true", "application/json"))
+        if not isinstance(models, list) or not models:
             return None
-        modelID = data[0].get("id")
+        modelID = models[0].get("id")
         if not modelID:
             return None
-        status, data = _fetch(target.base, site, target.tokenFile, f"models/{modelID}", "application/json")
-        if status != 200 or not isinstance(data, dict):
-            return None
-        return data.get("model")
+        model = json.loads(_fetch(target.base, site, target.tokenFile, f"models/{modelID}", "application/json"))
+        return model.get("model") if isinstance(model, dict) else None
 
     def _fetchAll(self):
         """Fetch the model of every site and merge them into one topology."""
@@ -938,7 +936,11 @@ class ModelTopology:
         targets = self.sites.all()
 
         def fetch(site, target):
-            model = self._fetchModel(site, target)
+            try:
+                model = self._fetchModel(site, target)
+            except (OSError, ValueError, urllib.error.URLError) as ex:
+                print(f"Model of {site} could not be fetched: {ex}", flush=True)
+                return
             if not model:
                 return
             try:
