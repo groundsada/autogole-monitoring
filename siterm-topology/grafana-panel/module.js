@@ -24,7 +24,7 @@ System.register(["react", "@grafana/data", "@grafana/runtime"], (exports) => {
       var h = React.createElement;
       var PLUGIN_ID = "sdnsense-siterm-topology-panel";
       // The version keeps the browser from serving a cached viewer frame.
-      var VERSION = "1.0.1";
+      var VERSION = "1.0.2";
       var VIEWER = "/public/plugins/" + PLUGIN_ID + "/viewer.html?v=" + VERSION;
       var RETRIES = 6;
       var RETRY_MS = 10000;

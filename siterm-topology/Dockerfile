@@ -29,6 +29,14 @@ COPY world-map.svg /opt/world-map.svg
 COPY test_topoproxy.py /opt/test_topoproxy.py
 COPY grafana-panel/plugin.json grafana-panel/module.js grafana-panel/viewer.html /opt/grafana-panel/
 
+# Grafana serves plugin files with a cache key of the plugin version, so every build stamps its
+# own version; otherwise browsers keep an older module.
+ARG PLUGIN_VERSION=$SITERM_REF
+RUN cd /opt/grafana-panel && \
+    sed -i "s/\"version\": \"[^\"]*\"/\"version\": \"$PLUGIN_VERSION\"/" plugin.json && \
+    sed -i "s/var VERSION = \"[^\"]*\"/var VERSION = \"$PLUGIN_VERSION\"/" module.js && \
+    grep -o '"version": "[^"]*"' plugin.json
+
 
 ENV PYTHONPATH=/opt/lib \
     TOPO_VIEWER_DIR=/opt/viewer \
