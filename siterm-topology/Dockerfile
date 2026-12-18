@@ -26,8 +26,10 @@ COPY --from=sources /opt/lib /opt/lib
 COPY --from=sources /opt/viewer /opt/viewer
 COPY --from=sources /opt/grafana-panel /opt/grafana-panel
 COPY topoproxy.py /opt/topoproxy.py
+COPY sensomodel.py /opt/sensomodel.py
 COPY world-map.svg /opt/world-map.svg
 COPY test_topoproxy.py /opt/test_topoproxy.py
+COPY model-fixture.ttl /opt/model-fixture.ttl
 COPY grafana-panel/plugin.json grafana-panel/module.js grafana-panel/viewer.html /opt/grafana-panel/
 
 # Grafana serves plugin files with a cache key of the plugin version, so every build stamps its
