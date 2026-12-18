@@ -2,7 +2,7 @@
   "annotations": {
     "list": []
   },
-  "description": "Combined SiteRM topology of all monitored sites",
+  "description": "Every monitored SiteRM site in one diagram. The Site filter is a regular expression over the site names; the search box inside the diagram filters devices and also takes regular expressions. Click a device to focus it, ROUTE traces a path between two devices and Export downloads a draw.io file.",
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 0,
@@ -20,18 +20,15 @@
       },
       "id": 1,
       "options": {
-        "code": {
-          "language": "plaintext",
-          "showLineNumbers": false,
-          "showMiniMap": false
-        },
-        "content": "<iframe src=\"/api/datasources/proxy/uid/siterm-topology/global-topology?view=${view}\" title=\"All SiteRM sites topology\" loading=\"lazy\" style=\"display:block;width:100%;height:100%;border:0\"></iframe>",
-        "mode": "html"
+        "sites": "${sites}",
+        "uid": "siterm-topology",
+        "view": "${view}",
+        "world": true
       },
       "pluginVersion": "9.5.19",
       "title": "All SiteRM sites topology",
       "transparent": true,
-      "type": "text"
+      "type": "sdnsense-siterm-topology-panel"
     }
   ],
   "refresh": "",
@@ -70,6 +67,21 @@
         "query": "sites,full",
         "skipUrlSync": false,
         "type": "custom"
+      },
+      {
+        "current": {
+          "selected": true,
+          "text": ".*",
+          "value": ".*"
+        },
+        "description": "Regular expression: only the sites whose name matches are drawn. For example UCSD|SDSC.",
+        "hide": 0,
+        "label": "Site filter",
+        "name": "sites",
+        "options": [],
+        "query": ".*",
+        "skipUrlSync": false,
+        "type": "textbox"
       }
     ]
   },
