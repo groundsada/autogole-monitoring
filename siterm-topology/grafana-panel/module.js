@@ -50,6 +50,7 @@ System.register(["react", "@grafana/data", "@grafana/runtime"], (exports) => {
         var frame = React.useRef(null);
         var diagram = React.useRef(null);
         var state = React.useState({ error: null, ready: false });
+        var setState = state[1];
         var site = options.site || "";
 
         React.useEffect(
