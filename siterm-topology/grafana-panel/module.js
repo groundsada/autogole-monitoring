@@ -27,18 +27,28 @@ System.register(["react", "@grafana/data", "@grafana/runtime"], (exports) => {
       var RETRIES = 6;
       var RETRY_MS = 10000;
 
-      function proxyUrl(options, site) {
-        var uid = options.uid || "siterm-topology";
+      // Panel options are not interpolated for plugin panels, so dashboard variables are resolved here.
+      function interpolate(value) {
+        if (!value) {
+          return "";
+        }
+        return runtime.getTemplateSrv().replace(String(value));
+      }
+
+      function proxyUrl(options) {
+        var uid = interpolate(options.uid) || "siterm-topology";
         var url = "/api/datasources/proxy/uid/" + encodeURIComponent(uid) + "/";
-        url += options.world ? "global-topology" : "topology/" + encodeURIComponent(site || options.site || "");
+        url += options.world ? "global-topology" : "topology/" + encodeURIComponent(interpolate(options.site));
         var query = [];
-        if (options.path) {
-          query.push("path=" + encodeURIComponent(options.path));
+        var path = interpolate(options.path);
+        var sites = interpolate(options.sites);
+        if (path) {
+          query.push("path=" + encodeURIComponent(path));
         }
-        if (options.sites) {
-          query.push("sites=" + encodeURIComponent(options.sites));
+        if (sites) {
+          query.push("sites=" + encodeURIComponent(sites));
         }
-        if (options.view === "full") {
+        if (interpolate(options.view) === "full") {
           query.push("view=full");
         }
         query.push("format=json");
@@ -72,7 +82,7 @@ System.register(["react", "@grafana/data", "@grafana/runtime"], (exports) => {
               }
               runtime
                 .getBackendSrv()
-                .get(proxyUrl(options, site))
+                .get(proxyUrl(options))
                 .then(function (data) {
                   if (cancelled) {
                     return;
