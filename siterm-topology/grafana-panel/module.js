@@ -158,8 +158,16 @@ System.register(["react", "@grafana/data", "@grafana/runtime"], (exports) => {
         uid: "siterm-topology",
       };
 
+      var plugin = new PanelPlugin(Panel).setPanelOptions(function (builder) {
+        builder.addTextInput({ path: "site", name: "Site name", defaultValue: "" });
+        builder.addTextInput({ path: "sites", name: "Site pattern (regular expression)", defaultValue: ".*" });
+        builder.addTextInput({ path: "path", name: "Active connection id", defaultValue: "" });
+        builder.addTextInput({ path: "view", name: "View (sites or full)", defaultValue: "sites" });
+        builder.addBooleanSwitch({ path: "world", name: "All sites in one diagram", defaultValue: false });
+        builder.addTextInput({ path: "uid", name: "Datasource uid", defaultValue: "siterm-topology" });
+      });
       // Grafana loads a panel plugin through its "plugin" export.
-      exports.plugin = new PanelPlugin(Panel);
+      exports("plugin", plugin);
     },
   };
 });
