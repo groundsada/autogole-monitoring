@@ -53,7 +53,7 @@ GLOBAL_PAGE_CACHE = 64
 GLOBAL_WORKERS = int(os.environ.get("TOPO_GLOBAL_WORKERS", "8"))
 WORLD_MAP_FILE = os.environ.get("WORLD_MAP_SVG", os.path.join(os.path.dirname(__file__), "world-map.svg"))
 VIEWER_DIR = os.environ.get("TOPO_VIEWER_DIR", os.path.join(os.path.dirname(__file__), "viewer"))
-ASSET_PATH = re.compile(r"^/(?:topology|global-topology|world-map)/assets/([A-Za-z0-9_.-]{1,64})$")
+ASSET_PATH = re.compile(r"^/.*/assets/((?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]{1,64})$")
 FONT_BASE = "/assets/fonts/"
 WORLD_WIDTH = 1200
 WORLD_HEIGHT = 600
@@ -69,15 +69,13 @@ NOTE_STYLE = (
 )
 # Collapsed sites are links (a sandboxed page cannot run scripts, but it may navigate itself): a transparent box over the node.
 RESPONSE_HEADERS = {
-    "Content-Security-Policy": "sandbox",
     "X-Content-Type-Options": "nosniff",
     "Cache-Control": "private, max-age=60",
 }
-# The combined page's site nodes are links that reload the frame; a sandbox with an opaque origin blocked that in Chromium.
-# allow-same-origin without allow-scripts still runs no script, so the page can do no more than follow its own links.
-# The viewer runs its own scripts and offers a download; the page is embedded in Grafana panels.
+# The viewer runs its own scripts and offers a download, and the page is embedded in Grafana panels.
 GLOBAL_CSP = "sandbox allow-scripts allow-same-origin allow-downloads; default-src 'self' 'unsafe-inline' data:; font-src 'self'; img-src 'self' data:"
-# Scripts never run behind Grafana's proxy, so hide the viewer controls that would do nothing.
+# The world map is a script-free SVG: it may not run scripts, but it may keep its origin so its links work.
+WORLD_CSP = "sandbox allow-same-origin"
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """Refuse redirects so the bearer token is never sent to another host."""
 
@@ -254,8 +252,8 @@ def viewerPage(diagram, title, note=""):
 
 def serveAsset(name):
     """Return (body, contentType) of one viewer asset, or (None, None) when it does not exist."""
-    path = os.path.join(VIEWER_DIR, name)
-    if not os.path.isfile(path):
+    path = os.path.normpath(os.path.join(VIEWER_DIR, name))
+    if not path.startswith(os.path.normpath(VIEWER_DIR) + os.sep) or not os.path.isfile(path):
         return None, None
     with open(path, "rb") as fd:
         body = fd.read()
@@ -394,6 +392,37 @@ def collapseSites(merged, sites, expanded):
 def _expandQuery(sites):
     """Return the relative URL of the combined page with these sites expanded (all collapsed when empty)."""
     return "?" + urllib.parse.urlencode({"expand": ",".join(sorted(sites))}) if sites else "?"
+
+
+def filterSites(merged, pattern):
+    """Return the merged topology with only the sites a regular expression matches.
+
+    The WAN peers that link the kept sites stay, so a filtered view still shows how the sites
+    are connected to each other.
+    """
+    if not pattern:
+        return merged
+    try:
+        matcher = re.compile(pattern)
+    except re.error:
+        print(f"Ignoring the invalid site pattern {pattern!r}", flush=True)
+        return merged
+    keep = {name for name in merged if matcher.search(name.split(":", 1)[0])}
+    out = {}
+    for name, entry in merged.items():
+        if name in keep:
+            out[name] = {**entry, "topo": {port: link for port, link in entry["topo"].items() if isinstance(link, dict) and link.get("device") in merged}}
+    for name, entry in merged.items():
+        if entry["DeviceInfo"].get("type") != "cloud":
+            continue
+        peers = {link.get("device") for link in entry["topo"].values() if isinstance(link, dict)}
+        if peers & keep:
+            out[name] = {**entry, "topo": {port: link for port, link in entry["topo"].items() if isinstance(link, dict) and link.get("device") in keep}}
+    for name, entry in out.items():
+        if entry["DeviceInfo"].get("type") == "cloud":
+            continue
+        entry["topo"] = {port: link for port, link in entry["topo"].items() if link.get("device") in out}
+    return out
 
 
 def _note(expanded, full, failures, total):
@@ -684,30 +713,38 @@ class TopologyCache:
         self.entries = {}
         self.lock = threading.Lock()
 
-    def get(self, site, pathId):
-        """Return (HTTP status, page) for a site and optional active path id."""
+    def get(self, site, pathId, wantJson=False):
+        """Return (HTTP status, body, content type) for a site and optional active path id."""
         key = (site, pathId)
         with self.lock:
             entry = self.entries.get(key)
             if entry and entry[0] > time.time():
-                return entry[1], entry[2]
+                return self._respond(entry[1], entry[2], site, wantJson)
         target = self.sites.get(site)
         if target is None:
-            return 404, errorPage(site, "it is not a monitored SiteRM site")
+            return 404, errorPage(site, "it is not a monitored SiteRM site"), "text/html; charset=utf-8"
         status, ttl = 200, CACHE_TTL
         if not os.path.isfile(target.tokenFile):
-            return 503, errorPage(site, "oidcgen has no token for this site yet (is its Frontend reachable?)")
+            return 503, errorPage(site, "oidcgen has no token for this site yet (is its Frontend reachable?)"), "text/html; charset=utf-8"
         try:
             diagram = fetchDiagram(target.base, site, target.tokenFile, pathId)
-            page = viewerPage(diagram, diagram.get("title", site))
         except urllib.error.HTTPError as ex:
-            status, ttl, page = 502, ERROR_TTL, errorPage(site, _frontendError(ex))
+            status, ttl, diagram = 502, ERROR_TTL, errorPage(site, _frontendError(ex))
         except (OSError, ValueError) as ex:
-            status, ttl, page = 502, ERROR_TTL, errorPage(site, f"could not reach the Frontend ({type(ex).__name__})")
+            status, ttl, diagram = 502, ERROR_TTL, errorPage(site, f"could not reach the Frontend ({type(ex).__name__})")
         with self.lock:
             self.entries = {k: v for k, v in self.entries.items() if v[0] > time.time()}
-            self.entries[key] = (time.time() + ttl, status, page)
-        return status, page
+            self.entries[key] = (time.time() + ttl, status, diagram)
+        return self._respond(status, diagram, site, wantJson)
+
+    @staticmethod
+    def _respond(status, diagram, site, wantJson):
+        """Turn a cached diagram into the response the caller asked for."""
+        if status != 200:
+            return status, diagram, "text/html; charset=utf-8"
+        if wantJson:
+            return 200, json.dumps(diagram).encode("utf-8"), "application/json"
+        return 200, viewerPage(diagram, diagram.get("title", site)), "text/html; charset=utf-8"
 
 
 def _siteError(ex):
@@ -739,22 +776,22 @@ class GlobalTopology:
         with self.lock:
             self._startRefresh()
 
-    def get(self, expand, full):
-        """Return (HTTP status, page) with the given sites expanded (all of them when full), or 503 while the first fetch runs."""
+    def get(self, expand, full, wantJson=False, sites=""):
+        """Return (HTTP status, body, content type) with the given sites expanded (all of them when full), or 503 while the first fetch runs."""
         with self.lock:
             self._startRefresh()
             data = self.data
             if data is None:
-                return 503, errorPage(GLOBAL_NAME, "the combined topology is being built, reload in a minute")
+                return 503, errorPage(GLOBAL_NAME, "the combined topology is being built, reload in a minute"), "text/html; charset=utf-8"
             if "error" in data:
-                return 502, errorPage(GLOBAL_NAME, data["error"])
+                return 502, errorPage(GLOBAL_NAME, data["error"]), "text/html; charset=utf-8"
             if not data["sites"]:
-                return 502, errorPage(GLOBAL_NAME, "no site Frontend returned its topology")
+                return 502, errorPage(GLOBAL_NAME, "no site Frontend returned its topology"), "text/html; charset=utf-8"
             expanded = tuple(sorted(set(expand) & set(data["sites"])))
             key = (expanded, full)
             if key in self.pages:
                 return self.pages[key]
-        result = self._render(data, expanded, full)
+        result = self._render(data, expanded, full, wantJson, sites)
         with self.lock:
             if self.data is data:
                 if len(self.pages) >= GLOBAL_PAGE_CACHE:
@@ -842,16 +879,24 @@ class GlobalTopology:
         }
 
     @staticmethod
-    def _render(data, expanded, full):
+    def _render(data, expanded, full, wantJson=False, sites=""):
         """Render one view: collapsed sites (except expanded) as clickable site nodes, or every device when full."""
-        topology = data["merged"] if full else collapseSites(data["merged"], data["sites"], expanded)
+        merged = filterSites(data["merged"], sites)
+        kept = sorted({name.split(":", 1)[0] for name in merged if ":" in name})
+        topology = merged if full else collapseSites(merged, kept, expanded)
         try:
             diagram = buildDiagram(topology, GLOBAL_NAME, None, None, cards=False)
         except Exception as ex:  # pylint: disable=broad-except
             print(f"Combined topology build failed: {type(ex).__name__}: {ex}", flush=True)
-            return 502, errorPage(GLOBAL_NAME, "the combined diagram could not be built")
+            return 502, errorPage(GLOBAL_NAME, "the combined diagram could not be built"), "text/html; charset=utf-8"
+        if wantJson:
+            payload = dict(diagram)
+            payload["sites"] = data["sites"]
+            payload["failures"] = data["failures"]
+            payload["total"] = data["total"]
+            return 200, json.dumps(payload).encode("utf-8"), "application/json"
         note = _note(expanded, full, data["failures"], data["total"])
-        return 200, viewerPage(diagram, GLOBAL_NAME, note)
+        return 200, viewerPage(diagram, GLOBAL_NAME, note), "text/html; charset=utf-8"
 
 
 def authorized(header):
@@ -880,6 +925,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):  # pylint: disable=invalid-name
         """Serve one request."""
         url = urllib.parse.urlsplit(self.path)
+        query = urllib.parse.parse_qs(url.query)
+        wantJson = query.get("format", [""])[0] == "json"
         if url.path == "/healthz":
             self._send(200, b"ok", "text/plain")
             return
@@ -903,17 +950,19 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == GLOBAL_PATH:
             query = urllib.parse.parse_qs(url.query)
             expand = [site for site in query.get("expand", [""])[0].split(",") if site][:MAX_EXPANDED]
-            self._send(*self.globalTopology.get(expand, query.get("view", [""])[0] == "full"), csp=GLOBAL_CSP)
+            status, body, contentType = self.globalTopology.get(expand, query.get("view", [""])[0] == "full", wantJson, query.get("sites", [""])[0])
+            self._send(status, body, contentType, csp=None if contentType.startswith("application/json") else GLOBAL_CSP)
             return
         if url.path == WORLD_PATH:
-            self._send(*self.globalTopology.getWorld(), csp=GLOBAL_CSP)
+            self._send(*self.globalTopology.getWorld(), csp=WORLD_CSP)
             return
         match = REQUEST_PATH.match(url.path)
         pathId = urllib.parse.parse_qs(url.query).get("path", [""])[0]
         if not match or len(pathId) > MAX_PATH_ID:
             self._send(404, b"not found", "text/plain")
             return
-        self._send(*self.cache.get(match.group(1), pathId))
+        status, body, contentType = self.cache.get(match.group(1), pathId, wantJson)
+        self._send(status, body, contentType, csp=None if contentType.startswith("application/json") else GLOBAL_CSP)
 
 
 def main():

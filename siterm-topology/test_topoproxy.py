@@ -141,6 +141,24 @@ class TestPages(unittest.TestCase):
         self.assertIsNone(contentType)
 
 
+class TestSiteFilter(unittest.TestCase):
+    """The site pattern of the combined view."""
+
+    def test_only_the_matching_sites_stay(self):
+        merged = topoproxy.mergeTopologies({"SITE_A": TOPOLOGY, "SITE_B": PEER_TOPOLOGY}, {"SITE_B": "sw9"})
+        filtered = topoproxy.filterSites(merged, "SITE_A")
+        self.assertIn("SITE_A:s0", filtered)
+        self.assertNotIn("SITE_B:s1", filtered)
+
+    def test_a_pattern_that_matches_nothing_keeps_the_diagram_empty(self):
+        merged = topoproxy.mergeTopologies({"SITE_A": TOPOLOGY}, {})
+        self.assertEqual(topoproxy.filterSites(merged, "NOPE"), {})
+
+    def test_an_invalid_pattern_keeps_everything(self):
+        merged = topoproxy.mergeTopologies({"SITE_A": TOPOLOGY}, {})
+        self.assertEqual(topoproxy.filterSites(merged, "["), merged)
+
+
 class TestAuth(unittest.TestCase):
     """Basic auth."""
 
@@ -219,18 +237,20 @@ class TestAgainstAFrontend(unittest.TestCase):
         cls.server.shutdown()
 
     def test_the_diagram_of_a_site_is_fetched_and_served(self):
-        status, page = self.cache.get("STUB", "")
+        status, page, contentType = self.cache.get("STUB", "")
+        self.assertEqual(contentType, "text/html; charset=utf-8")
         self.assertEqual(status, 200)
         self.assertIn(b"siterm-diagram", page)
 
     def test_an_unknown_site_is_not_found(self):
-        status, _ = self.cache.get("NOPE", "")
+        status, _, _ = self.cache.get("NOPE", "")
         self.assertEqual(status, 404)
 
     def test_the_combined_view_merges_the_sites(self):
         globalTopology = topoproxy.GlobalTopology(self.sites)
         globalTopology._refresh()  # pylint: disable=protected-access
-        status, page = globalTopology.get((), True)
+        status, page, contentType = globalTopology.get((), True)
+        self.assertEqual(contentType, "text/html; charset=utf-8")
         self.assertEqual(status, 200)
         self.assertIn(b"siterm-diagram", page)
 

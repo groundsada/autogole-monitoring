@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>SiteRM topology</title>
+    <link rel="stylesheet" href="topology.bundle.css" />
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #f4f5f7;
+      }
+      #topo {
+        height: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="topo"></div>
+    <script src="topology.bundle.js"></script>
+    <script>
+      // The panel posts the diagram it fetched from the datasource proxy into this frame.
+      window.addEventListener("message", function (event) {
+        if (event.origin !== window.location.origin || event.source !== window.parent) {
+          return;
+        }
+        var data = event.data;
+        if (!data || data.type !== "siterm-topology") {
+          return;
+        }
+        window.SiteRMTopology.receive(data.diagram);
+      });
+      window.parent.postMessage({ type: "siterm-topology-ready" }, window.location.origin);
+    </script>
+  </body>
+</html>

@@ -10,9 +10,12 @@ RUN git init -q /tmp/siterm && \
     mkdir -p /opt/lib/SiteRMLibs && touch /opt/lib/SiteRMLibs/__init__.py && \
     cp /tmp/siterm/src/python/SiteRMLibs/TopologyDiagram.py /tmp/siterm/src/python/SiteRMLibs/TopologyLayout.py \
        /tmp/siterm/src/python/SiteRMLibs/DefaultParams.py /opt/lib/SiteRMLibs/ && \
-    mkdir -p /opt/viewer/fonts && \
+    mkdir -p /opt/viewer/fonts /opt/grafana-panel/fonts && \
     cp /tmp/siterm/src/html/assets/js/topology.bundle.js /tmp/siterm/src/html/assets/js/topology.bundle.css /opt/viewer/ && \
-    cp /tmp/siterm/src/html/assets/fonts/*.woff2 /opt/viewer/fonts/
+    cp /tmp/siterm/src/html/assets/fonts/*.woff2 /opt/viewer/fonts/ && \
+    cp /tmp/siterm/src/html/assets/js/topology.bundle.js /opt/grafana-panel/ && \
+    sed 's|/assets/fonts/|fonts/|' /tmp/siterm/src/html/assets/js/topology.bundle.css > /opt/grafana-panel/topology.bundle.css && \
+    cp /tmp/siterm/src/html/assets/fonts/*.woff2 /opt/grafana-panel/fonts/
 
 FROM python:3.11-slim
 
@@ -23,6 +26,7 @@ COPY --from=sources /opt/viewer /opt/viewer
 COPY topoproxy.py /opt/topoproxy.py
 COPY world-map.svg /opt/world-map.svg
 COPY test_topoproxy.py /opt/test_topoproxy.py
+COPY grafana-panel/plugin.json grafana-panel/module.js grafana-panel/viewer.html /opt/grafana-panel/
 
 ENV PYTHONPATH=/opt/lib \
     TOPO_VIEWER_DIR=/opt/viewer \

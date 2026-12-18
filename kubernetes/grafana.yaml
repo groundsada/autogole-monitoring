@@ -69,6 +69,29 @@ spec:
             limits:
               memory: "50Mi"
               cpu: "50m"
+        # Installs the SiteRM topology panel. The panel runs the same React Flow viewer the
+        # SiteRM Frontend ships, so the dashboards show the diagram the frontend shows.
+        - name: siterm-topology-plugin
+          image: sdnsense/siterm-topology:latest
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - |
+              set -e
+              target=/plugins-root/plugins/sdnsense-siterm-topology-panel
+              mkdir -p "$target"
+              cp -R /opt/grafana-panel/. "$target"/
+              chown -R 472:0 "$target"
+          securityContext:
+            runAsUser: 0
+          resources:
+            limits:
+              memory: "100Mi"
+              cpu: "100m"
+          volumeMounts:
+            - name: grafana-pv
+              mountPath: /plugins-root
       containers:
         - name: grafana
           image: grafana/grafana:9.5.19
@@ -94,6 +117,9 @@ spec:
             value: "rendering:debug"
           - name: GF_INSTALL_PLUGINS
             value: "jdbranham-diagram-panel"
+          # The SiteRM topology panel is unsigned and ships with the topology service image.
+          - name: GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS
+            value: "sdnsense-siterm-topology-panel"
           resources:
             requests:
               cpu: 250m

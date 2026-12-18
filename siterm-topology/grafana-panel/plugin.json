@@ -1,0 +1,24 @@
+{
+  "type": "panel",
+  "name": "SiteRM Topology",
+  "id": "sdnsense-siterm-topology-panel",
+  "info": {
+    "description": "Shows a SiteRM topology diagram: one site, or every site in one diagram.",
+    "author": {
+      "name": "ESnet"
+    },
+    "keywords": ["siterm", "topology", "network"],
+    "logos": {
+      "small": "img/logo.svg",
+      "large": "img/logo.svg"
+    },
+    "links": [],
+    "screenshots": [],
+    "version": "1.0.0",
+    "updated": "2026-12-18"
+  },
+  "dependencies": {
+    "grafanaVersion": "9.5.x",
+    "plugins": []
+  }
+}
