@@ -354,8 +354,9 @@ def devices(model):
         peer = _deviceOf(model, right)
         if not owner or not peer:
             continue
+        # SiteRM states link bandwidth in megabits per second.
         speed = model.ports.get(left, {}).get("capacity") or model.ports.get(right, {}).get("capacity") or 0
-        _addLink(out, owner, peer, _portName(model, left), _portName(model, right), speed)
+        _addLink(out, owner, peer, _portName(model, left), _portName(model, right), speed // 1000000)
     return out
 
 
@@ -372,9 +373,12 @@ def _deviceOf(model, portUri):
 
 
 def _portName(model, portUri):
-    """Return the name of a port."""
+    """Return the name of a port.
+
+    Some models publish the whole path as the name; the short name is the last part of the URI.
+    """
     port = model.ports.get(portUri)
-    if port and port["name"]:
+    if port and port["name"] and ":" not in port["name"]:
         return port["name"]
     return portUri.rsplit(":", 1)[-1]
 

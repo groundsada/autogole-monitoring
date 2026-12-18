@@ -272,7 +272,7 @@ class TestModel(unittest.TestCase):
         self.assertIn("core0", devices)
         # The link is reported by one side only; the other side still becomes a device.
         self.assertEqual(devices["sw0"]["topo"]["port1"]["device"], "core0")
-        self.assertEqual(devices["sw0"]["topo"]["port1"]["bandwidth"], 100000000000)
+        self.assertEqual(devices["sw0"]["topo"]["port1"]["bandwidth"], 100000)
         # A port without a link is not part of the topology.
         self.assertNotIn("port2", devices["sw0"]["topo"])
 
