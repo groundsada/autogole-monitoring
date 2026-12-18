@@ -1,0 +1,66 @@
+name: "Canary SiteRM topology image"
+
+# Builds the topology service image for a branch of this fork and publishes it to GHCR.
+# The service serves the SiteRM React Flow topology viewer; it never deploys anything.
+
+on:
+  push:
+    branches: ["feature/archify-parity-topology"]
+    paths-ignore:
+      - "**.md"
+      - "LICENSE"
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      IMAGE: ghcr.io/groundsada/autogole-monitoring
+      TAG: ${{ format('canary-{0}', github.sha) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Login to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and test the image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: siterm-topology
+          file: siterm-topology/Dockerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          provenance: false
+          tags: topology-canary-test:local
+          build-args: |
+            PLUGIN_VERSION=${{ github.sha }}
+
+      - name: Run the service tests in the image
+        run: docker run --rm topology-canary-test:local python3 /opt/test_topoproxy.py
+
+      - name: Publish the image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: siterm-topology
+          file: siterm-topology/Dockerfile
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: ${{ env.IMAGE }}:${{ env.TAG }}
+          build-args: |
+            PLUGIN_VERSION=${{ github.sha }}
+
+      - name: Report the image
+        run: |
+          echo "${{ env.IMAGE }}:${{ env.TAG }}" >> "$GITHUB_STEP_SUMMARY"
+          docker buildx imagetools inspect "${{ env.IMAGE }}:${{ env.TAG }}"

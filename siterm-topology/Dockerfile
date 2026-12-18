@@ -1,35 +1,48 @@
 FROM python:3.11-slim AS sources
 
-# The combined all-sites page reuses SiteRM's diagram builder and the Archify renderer the SiteRM Frontend image pins.
-ARG SITERM_REF=a0bbd50ae51d63d4a44dd530a0b3d34199f2b514
-ARG ARCHIFY_REF=f325d86230553e1dd15d3464324f1fcd01f02352
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
+# The topology service builds the diagrams with SiteRM's own diagram builder and serves them with
+# the React Flow viewer the SiteRM Frontend ships, so both come from one pinned SiteRM commit.
+ARG SITERM_REF=1ef3afff0b269f13c623a87c3b1a3cf316692501
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates nodejs npm && rm -rf /var/lib/apt/lists/*
 RUN git init -q /tmp/siterm && \
-    git -C /tmp/siterm fetch -q --depth 1 https://github.com/sdn-sense/siterm "$SITERM_REF" && \
+    git -C /tmp/siterm fetch -q --depth 1 https://github.com/groundsada/siterm "$SITERM_REF" && \
     git -C /tmp/siterm checkout -q FETCH_HEAD && \
     mkdir -p /opt/lib/SiteRMLibs && touch /opt/lib/SiteRMLibs/__init__.py && \
-    cp /tmp/siterm/src/python/SiteRMLibs/ArchifyTopology.py /tmp/siterm/src/python/SiteRMLibs/ArchifyLayout.py \
+    cp /tmp/siterm/src/python/SiteRMLibs/TopologyDiagram.py /tmp/siterm/src/python/SiteRMLibs/TopologyLayout.py \
        /tmp/siterm/src/python/SiteRMLibs/DefaultParams.py /opt/lib/SiteRMLibs/ && \
-    { grep -q '"site": "frontend"' /opt/lib/SiteRMLibs/ArchifyTopology.py || \
-      { echo "SITERM_REF $SITERM_REF has no site node type (needed for collapsed sites)" >&2; exit 1; }; }
-RUN git init -q /tmp/archify && \
-    git -C /tmp/archify fetch -q --depth 1 https://github.com/tt-a1i/archify "$ARCHIFY_REF" && \
-    git -C /tmp/archify checkout -q FETCH_HEAD && \
-    mkdir -p /opt/archify && mv /tmp/archify/archify /opt/archify/archify
+    cd /tmp/siterm/src/topology-ui && npm ci --no-audit --no-fund && npm run build && \
+    mkdir -p /opt/viewer/fonts /opt/grafana-panel/fonts && \
+    cp /tmp/siterm/src/html/assets/js/topology.bundle.js /tmp/siterm/src/html/assets/js/topology.bundle.css /opt/viewer/ && \
+    cp /tmp/siterm/src/html/assets/fonts/*.woff2 /opt/viewer/fonts/ && \
+    cp /tmp/siterm/src/html/assets/js/topology.bundle.js /opt/grafana-panel/ && \
+    sed 's|/assets/fonts/|fonts/|' /tmp/siterm/src/html/assets/js/topology.bundle.css > /opt/grafana-panel/topology.bundle.css && \
+    cp /tmp/siterm/src/html/assets/fonts/*.woff2 /opt/grafana-panel/fonts/
 
 FROM python:3.11-slim
 
-# Debian's Node.js package (20 on the current python:3.11-slim); Archify needs Node.js >= 18.
-RUN apt-get update && apt-get install -y --no-install-recommends nodejs && rm -rf /var/lib/apt/lists/* && \
-    pip3 install --no-cache-dir pyyaml
+RUN pip3 install --no-cache-dir pyyaml
 
 COPY --from=sources /opt/lib /opt/lib
-COPY --from=sources /opt/archify /opt/archify
+COPY --from=sources /opt/viewer /opt/viewer
+COPY --from=sources /opt/grafana-panel /opt/grafana-panel
 COPY topoproxy.py /opt/topoproxy.py
+COPY sensomodel.py /opt/sensomodel.py
 COPY world-map.svg /opt/world-map.svg
+COPY test_topoproxy.py /opt/test_topoproxy.py
+COPY model-fixture.ttl /opt/model-fixture.ttl
+COPY grafana-panel/plugin.json grafana-panel/module.js grafana-panel/viewer.html /opt/grafana-panel/
+
+# Grafana serves plugin files with a cache key of the plugin version, so every build stamps its
+# own version; otherwise browsers keep an older module.
+ARG PLUGIN_VERSION=dev
+RUN cd /opt/grafana-panel && \
+    sed -i "s/\"version\": \"[^\"]*\"/\"version\": \"$PLUGIN_VERSION\"/" plugin.json && \
+    sed -i "s/var VERSION = \"[^\"]*\"/var VERSION = \"$PLUGIN_VERSION\"/" module.js && \
+    grep -o '"version": "[^"]*"' plugin.json
+
 
 ENV PYTHONPATH=/opt/lib \
-    SITERM_ARCHIFY_CLI=/opt/archify/archify/bin/archify.mjs \
+    TOPO_VIEWER_DIR=/opt/viewer \
     WORLD_MAP_SVG=/opt/world-map.svg
 
 # Reads the token files and prometheus.yml (both mode 0644) as an unprivileged user.
