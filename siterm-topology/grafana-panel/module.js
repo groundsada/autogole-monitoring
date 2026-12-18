@@ -130,13 +130,17 @@ System.register(["react", "@grafana/runtime"], (exports) => {
         );
 
         if (state.error) {
-          return h("div", { className: "siterm-panel-error" }, state.error);
+          return h(
+            "div",
+            { style: { padding: "8px", fontSize: "12px", color: "#d8d9da" } },
+            state.error
+          );
         }
         return h("iframe", {
-          className: "siterm-panel-frame",
           src: VIEWER,
           title: "SiteRM topology",
           ref: frame,
+          style: { display: "block", width: "100%", height: "100%", border: "0", background: "#f4f5f7" },
         });
       };
 
