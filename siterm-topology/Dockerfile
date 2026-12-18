@@ -23,6 +23,7 @@ RUN pip3 install --no-cache-dir pyyaml
 
 COPY --from=sources /opt/lib /opt/lib
 COPY --from=sources /opt/viewer /opt/viewer
+COPY --from=sources /opt/grafana-panel /opt/grafana-panel
 COPY topoproxy.py /opt/topoproxy.py
 COPY world-map.svg /opt/world-map.svg
 COPY test_topoproxy.py /opt/test_topoproxy.py
