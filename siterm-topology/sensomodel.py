@@ -21,7 +21,7 @@ RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
 CHILD_SUFFIX = re.compile(r":(?:conn|vt|vlanport|service|lifetime)\+[^:]*$")
 
 # The unit of a capacity, as published by the model.
-UNIT_FACTORS = {"K": 1000, "M": 1000000, "G": 1000000000, "T": 1000000000000}
+UNIT_FACTORS = {"K": 1000, "M": 1000000, "G": 1000000000, "T": 1000000000000}  # "mbit", "gbit", "bit"
 
 # A node URI is the model URI without its ports and services.
 NODE_SUFFIX = re.compile(r":(?:port|Port|service|vlanport|conn|vt|lifetime)\+?[^:]*$")
@@ -36,6 +36,15 @@ def _stripAngle(uri):
     if uri.startswith("<") and uri.endswith(">"):
         return uri[1:-1]
     return uri
+
+
+def _number(value):
+    """Return the number of a literal, ignoring its type suffix ("99000"^^xsd:long)."""
+    value = _unquote(value).split("^^")[0].split("@")[0].strip()
+    try:
+        return float(value)
+    except ValueError:
+        return None
 
 
 def _unquote(literal):
@@ -297,10 +306,9 @@ class SiteModel:
             factor = UNIT_FACTORS.get(unit[:1].upper(), 1) if unit else 1
             for predicate in (MRS + "maximumCapacity", MRS + "availableCapacity", MRS + "individualCapacity"):
                 for value in values.get(predicate, []):
-                    try:
-                        total = max(total, int(float(value.strip()) * factor))
-                    except ValueError:
-                        continue
+                    number = _number(value)
+                    if number is not None:
+                        total = max(total, int(number * factor))
         return total
 
     def _vlans(self, subject):
