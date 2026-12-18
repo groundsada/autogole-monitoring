@@ -23,7 +23,9 @@ System.register(["react", "@grafana/data", "@grafana/runtime"], (exports) => {
     execute: () => {
       var h = React.createElement;
       var PLUGIN_ID = "sdnsense-siterm-topology-panel";
-      var VIEWER = "/public/plugins/" + PLUGIN_ID + "/viewer.html";
+      // The version keeps the browser from serving a cached viewer frame.
+      var VERSION = "1.0.1";
+      var VIEWER = "/public/plugins/" + PLUGIN_ID + "/viewer.html?v=" + VERSION;
       var RETRIES = 6;
       var RETRY_MS = 10000;
 
@@ -101,6 +103,25 @@ System.register(["react", "@grafana/data", "@grafana/runtime"], (exports) => {
             };
           },
           [site, options.world, options.path, options.sites, options.view, options.uid]
+        );
+
+        React.useEffect(
+          function () {
+            function onReady(event) {
+              if (event.origin !== window.location.origin || event.source !== window.parent) {
+                return;
+              }
+              if (!event.data || event.data.type !== "siterm-topology-ready") {
+                return;
+              }
+              setState({ diagram: state.diagram, error: null, ready: true });
+            }
+            window.addEventListener("message", onReady);
+            return function () {
+              window.removeEventListener("message", onReady);
+            };
+          },
+          []
         );
 
         React.useEffect(
