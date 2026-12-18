@@ -50,6 +50,8 @@ jobs:
           push: false
           provenance: false
           tags: topology-canary-test:local
+          build-args: |
+            PLUGIN_VERSION=${{ github.sha }}
 
       - name: Run the service tests in the image
         run: docker run --rm topology-canary-test:local python3 /opt/test_topoproxy.py
@@ -63,6 +65,8 @@ jobs:
           push: true
           provenance: false
           tags: ${{ env.IMAGE }}:${{ env.TAG }}
+          build-args: |
+            PLUGIN_VERSION=${{ github.sha }}
 
       - name: Report the image
         run: |
