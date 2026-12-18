@@ -347,6 +347,9 @@ def devices(model):
     out = {}
     for subject, node in model.nodes.items():
         name = node["hostname"] or node["name"]
+        if ":" in name:
+            # Some models publish the whole path as the name; the short name is the last part.
+            name = name.rsplit(":", 1)[-1]
         out[name] = {"DeviceInfo": {"type": node["type"], "name": name}, "topo": {}}
     for link in model.links:
         left, right = link["a"], link["b"]
@@ -368,7 +371,8 @@ def _deviceOf(model, portUri):
         return ""
     if owner in model.nodes:
         node = model.nodes[owner]
-        return node["hostname"] or node["name"]
+        name = node["hostname"] or node["name"]
+        return name.rsplit(":", 1)[-1] if ":" in name else name
     return owner.rsplit(":", 1)[-1]
 
 
