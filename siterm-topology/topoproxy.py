@@ -900,6 +900,144 @@ class GlobalTopology:
         return 200, viewerPage(diagram, GLOBAL_NAME, note), "text/html; charset=utf-8"
 
 
+class ModelTopology:
+    """Every site's topology, taken from the models the frontends publish.
+
+    A model is the authoritative view: it holds the devices, their ports, the capacity of
+    every port and the links to other domains. A link is often published by one side only, and
+    a site reaches another through a shared transit device (the same name in both models), so
+    the models are merged by device name.
+    """
+
+    def __init__(self, sites):
+        self.sites = sites
+        self.lock = threading.Lock()
+        self.data = None
+        self.nextRefresh = 0
+
+    def _fetchModel(self, site, target):
+        """Fetch the current model of one site from its Frontend."""
+        status, data = _fetch(target.base, site, target.tokenFile, "models?current=true", "application/json")
+        if status != 200 or not isinstance(data, list) or not data:
+            return None
+        modelID = data[0].get("id")
+        if not modelID:
+            return None
+        status, data = _fetch(target.base, site, target.tokenFile, f"models/{modelID}", "application/json")
+        if status != 200 or not isinstance(data, dict):
+            return None
+        return data.get("model")
+
+    def _fetchAll(self):
+        """Fetch the model of every site and merge them into one topology."""
+        perSite = {}
+        owners = {}
+        targets = self.sites.all()
+
+        def fetch(site, target):
+            model = self._fetchModel(site, target)
+            if not model:
+                return
+            try:
+                perSite[site] = sensomodel.devices(sensomodel.load(model))
+            except sensomodel.ModelError as ex:
+                print(f"Model of {site} could not be read: {ex}", flush=True)
+
+        threads = []
+        for site, target in list(targets.items())[:MAX_SITES]:
+            thread = threading.Thread(target=fetch, args=(site, target), daemon=True)
+            thread.start()
+            threads.append(thread)
+            if len(threads) >= GLOBAL_WORKERS:
+                threads.pop(0).join()
+        for thread in threads:
+            thread.join()
+        merged = {}
+        for site, devices in perSite.items():
+            for name, entry in devices.items():
+                merged.setdefault(name, entry)
+                owners.setdefault(name, set()).add(site)
+        return {"merged": merged, "owners": owners, "sites": sorted(perSite), "targets": targets, "updated": time.time()}
+
+    def get(self, full=False, wantJson=False, sites=""):
+        """Return (HTTP status, body, content type) for the combined diagram."""
+        with self.lock:
+            stale = not self.data or time.time() >= self.nextRefresh
+        if stale:
+            data = self._fetchAll()
+            with self.lock:
+                self.data = data
+                self.nextRefresh = time.time() + (CACHE_TTL if data["sites"] else ERROR_TTL)
+        data = self.data
+        if not data["sites"]:
+            return 502, errorPage(GLOBAL_NAME, "no site Frontend returned its model"), "text/html; charset=utf-8"
+        merged = data["merged"]
+        owners = data["owners"]
+        pattern = re.compile(sites) if sites else None
+        if pattern:
+            keep = {name for name, sites_ in owners.items() if any(pattern.search(site) for site in sites_)}
+            merged = {name: entry for name, entry in merged.items() if name in keep}
+        if not full:
+            merged = self._collapse(merged, owners)
+        try:
+            diagram = buildDiagram(merged, GLOBAL_NAME, None, None, cards=False)
+        except Exception as ex:  # pylint: disable=broad-except
+            print(f"Combined diagram build failed: {type(ex).__name__}: {ex}", flush=True)
+            return 502, errorPage(GLOBAL_NAME, "the combined diagram could not be built"), "text/html; charset=utf-8"
+        if wantJson:
+            payload = dict(diagram)
+            payload["sites"] = data["sites"]
+            payload["total"] = len(data["targets"])
+            return 200, json.dumps(payload).encode("utf-8"), "application/json"
+        note = f"{len(data['sites'])} sites from their models"
+        return 200, viewerPage(diagram, GLOBAL_NAME, note), "text/html; charset=utf-8"
+
+    @staticmethod
+    def _collapse(merged, owners):
+        """Replace the devices of a site by one node, keeping the shared ones."""
+        siteOf = {}
+        shared = set()
+        for name, sites in owners.items():
+            if len(sites) == 1:
+                siteOf[name] = next(iter(sites))
+            else:
+                shared.add(name)
+        collapsed = {}
+        for name, entry in merged.items():
+            site = siteOf.get(name)
+            if site is None:
+                if name in shared:
+                    # A device several sites reach is a transit device, drawn as a WAN peer.
+                    collapsed[name] = {**entry, "DeviceInfo": {**entry["DeviceInfo"], "type": "cloud"}}
+                else:
+                    collapsed[name] = entry
+                continue
+            node = collapsed.setdefault(site, {"DeviceInfo": {"type": "site", "name": site}, "topo": {}})
+            for port, link in entry["topo"].items():
+                peer = link.get("device")
+                if peer in siteOf and siteOf[peer] == site:
+                    continue
+                node["topo"][f"{name}:{port}"] = dict(link, device=peer)
+        for name, entry in list(collapsed.items()):
+            if entry["DeviceInfo"]["type"] != "site":
+                continue
+            for port, link in list(entry["topo"].items()):
+                peer = link.get("device")
+                target = collapsed.get(peer)
+                if target is None or target["DeviceInfo"]["type"] == "site":
+                    continue
+                target["topo"].setdefault(f"{name}:{port}", {"device": entry["DeviceInfo"]["name"], "port": port, "bandwidth": link.get("bandwidth", 0)})
+        # The shared devices still point at the devices that were collapsed away.
+        for name, entry in collapsed.items():
+            if entry["DeviceInfo"]["type"] == "site":
+                continue
+            for port, link in entry["topo"].items():
+                site = siteOf.get(link.get("device"))
+                if site:
+                    link["device"] = site
+        return collapsed
+
+
 def authorized(header):
     """Return True if the Authorization header has the configured basic auth credentials (or none are set)."""
     if not AUTH_PASSWORD:
@@ -913,6 +1051,7 @@ class Handler(BaseHTTPRequestHandler):
 
     cache = None
     globalTopology = None
+    modelTopology = None
 
     def _send(self, status, body, contentType="text/html; charset=utf-8", csp=None):
         self.send_response(status)
@@ -951,7 +1090,11 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == GLOBAL_PATH:
             query = urllib.parse.parse_qs(url.query)
             expand = [site for site in query.get("expand", [""])[0].split(",") if site][:MAX_EXPANDED]
-            status, body, contentType = self.globalTopology.get(expand, query.get("view", [""])[0] == "full", wantJson, query.get("sites", [""])[0])
+            source = query.get("source", ["model"])[0]
+            if source == "model":
+                status, body, contentType = self.modelTopology.get(query.get("view", [""])[0] == "full", wantJson, query.get("sites", [""])[0])
+            else:
+                status, body, contentType = self.globalTopology.get(expand, query.get("view", [""])[0] == "full", wantJson, query.get("sites", [""])[0])
             self._send(status, body, contentType, csp=None if contentType.startswith("application/json") else GLOBAL_CSP)
             return
         if url.path == WORLD_PATH:
@@ -973,6 +1116,7 @@ def main():
     sites = SiteMap(REPO_DIR, TOKEN_DIR)
     Handler.cache = TopologyCache(sites)
     Handler.globalTopology = GlobalTopology(sites)
+    Handler.modelTopology = ModelTopology(sites)
     Handler.globalTopology.prewarm()
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
 

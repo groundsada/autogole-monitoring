@@ -1,0 +1,36 @@
+@prefix mrs: <http://schemas.ogf.org/mrs/2013/12/topology#> .
+@prefix nml: <http://schemas.ogf.org/nml/2013/03/base#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix site: <urn:ogf:network:site-a.example:2025> .
+@prefix peer: <urn:ogf:network:peer.example:2025> .
+
+site: a nml:Topology ;
+    nml:hasNode site:sw0 .
+
+site:sw0 a nml:Node ;
+    nml:name "sw0" ;
+    nml:hostname "sw0" ;
+    nml:hasBidirectionalPort site:sw0:port1 ;
+    nml:hasBidirectionalPort site:sw0:port2 .
+
+site:sw0:port1 a nml:BidirectionalPort ;
+    nml:name "port1" ;
+    nml:hasService site:sw0:port1:service+bw ;
+    nml:isAlias <urn:ogf:network:peer.example:2025:core0:port9> .
+
+site:sw0:port2 a nml:BidirectionalPort ;
+    nml:name "port2" ;
+    nml:hasService site:sw0:port2:service+bw .
+
+site:sw0:port1:service+bw a mrs:BandwidthService ;
+    mrs:type "guaranteedCapped" ;
+    mrs:unit "Gbps" ;
+    mrs:maximumCapacity "100" .
+
+site:sw0:port2:service+bw a mrs:BandwidthService ;
+    mrs:type "guaranteedCapped" ;
+    mrs:unit "Gbps" ;
+    mrs:maximumCapacity "10" .
+
+<urn:ogf:network:peer.example:2025:core0:port9> a nml:BidirectionalPort ;
+    nml:name "port9" .

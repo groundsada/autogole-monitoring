@@ -11,6 +11,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import sensomodel
 import topoproxy
 
 TOPOLOGY = {
@@ -254,6 +255,46 @@ class TestAgainstAFrontend(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn(b"siterm-diagram", page)
 
+
+
+class TestModel(unittest.TestCase):
+    """Reading a SENSE-O model and turning it into a topology."""
+
+    def test_nodes_ports_and_links(self):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "model-fixture.ttl"), encoding="utf-8") as fd:
+            model = sensomodel.load(fd.read())
+        self.assertEqual(len(model.nodes), 1)
+        # The peer port has no node in this slice, so it is not a port here.
+        self.assertEqual(len(model.ports), 2)
+        self.assertEqual(len(model.links), 1)
+        devices = sensomodel.devices(model)
+        self.assertIn("sw0", devices)
+        self.assertIn("core0", devices)
+        # The link is reported by one side only; the other side still becomes a device.
+        self.assertEqual(devices["sw0"]["topo"]["port1"]["device"], "core0")
+        self.assertEqual(devices["sw0"]["topo"]["port1"]["bandwidth"], 100000000000)
+        # A port without a link is not part of the topology.
+        self.assertNotIn("port2", devices["sw0"]["topo"])
+
+    def test_a_child_port_is_not_a_port(self):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "model-fixture.ttl"), encoding="utf-8") as fd:
+            model = sensomodel.load(fd.read())
+        # The service of a port is not a port itself.
+        self.assertNotIn("site:sw0:port1:service+bw", model.ports)
+
+    def test_collapsing_keeps_the_shared_devices(self):
+        merged = {
+            "sw0": {"DeviceInfo": {"type": "switch", "name": "sw0"}, "topo": {"port1": {"device": "core0", "port": "port9", "bandwidth": 1}}},
+            "h0": {"DeviceInfo": {"type": "server", "name": "h0"}, "topo": {}},
+            "core0": {"DeviceInfo": {"type": "server", "name": "core0"}, "topo": {"port9": {"device": "sw0", "port": "port1", "bandwidth": 1}}},
+        }
+        owners = {"sw0": {"A"}, "h0": {"A"}, "core0": {"A", "B"}}
+        collapsed = topoproxy.ModelTopology._collapse(merged, owners)
+        self.assertIn("A", collapsed)
+        self.assertNotIn("sw0", collapsed)
+        # A device two sites reach stays, and the links now point at the site node.
+        self.assertEqual(collapsed["core0"]["DeviceInfo"]["type"], "cloud")
+        self.assertEqual(collapsed["core0"]["topo"]["port9"]["device"], "A")
 
 if __name__ == "__main__":
     unittest.main()
