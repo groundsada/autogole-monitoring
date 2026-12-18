@@ -3,13 +3,14 @@ FROM python:3.11-slim AS sources
 # The topology service builds the diagrams with SiteRM's own diagram builder and serves them with
 # the React Flow viewer the SiteRM Frontend ships, so both come from one pinned SiteRM commit.
 ARG SITERM_REF=1ef3afff0b269f13c623a87c3b1a3cf316692501
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates nodejs npm && rm -rf /var/lib/apt/lists/*
 RUN git init -q /tmp/siterm && \
     git -C /tmp/siterm fetch -q --depth 1 https://github.com/groundsada/siterm "$SITERM_REF" && \
     git -C /tmp/siterm checkout -q FETCH_HEAD && \
     mkdir -p /opt/lib/SiteRMLibs && touch /opt/lib/SiteRMLibs/__init__.py && \
     cp /tmp/siterm/src/python/SiteRMLibs/TopologyDiagram.py /tmp/siterm/src/python/SiteRMLibs/TopologyLayout.py \
        /tmp/siterm/src/python/SiteRMLibs/DefaultParams.py /opt/lib/SiteRMLibs/ && \
+    cd /tmp/siterm/src/topology-ui && npm ci --no-audit --no-fund && npm run build && \
     mkdir -p /opt/viewer/fonts /opt/grafana-panel/fonts && \
     cp /tmp/siterm/src/html/assets/js/topology.bundle.js /tmp/siterm/src/html/assets/js/topology.bundle.css /opt/viewer/ && \
     cp /tmp/siterm/src/html/assets/fonts/*.woff2 /opt/viewer/fonts/ && \
