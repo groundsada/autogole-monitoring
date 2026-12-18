@@ -2,7 +2,7 @@ FROM python:3.11-slim AS sources
 
 # The topology service builds the diagrams with SiteRM's own diagram builder and serves them with
 # the React Flow viewer the SiteRM Frontend ships, so both come from one pinned SiteRM commit.
-ARG SITERM_REF=bb7a6e1
+ARG SITERM_REF=bb7a6e1c1684a3c255ccda1dd2dfacb4e5c0d0f1
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
 RUN git init -q /tmp/siterm && \
     git -C /tmp/siterm fetch -q --depth 1 https://github.com/groundsada/siterm "$SITERM_REF" && \
