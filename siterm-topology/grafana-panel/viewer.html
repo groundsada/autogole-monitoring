@@ -14,26 +14,55 @@
       #topo {
         height: 100%;
       }
+      #status {
+        font: 12px ui-monospace, monospace;
+        color: #5b6474;
+        padding: 8px;
+      }
     </style>
   </head>
   <body>
+    <p id="status">Loading the topology…</p>
     <div id="topo"></div>
     <script src="topology.bundle.js"></script>
     <script>
-      // The panel posts the diagram it fetched from the datasource proxy into this frame.
-      window.addEventListener("message", function (event) {
-        if (event.origin !== window.location.origin || event.source !== window.parent) {
+      // The panel passes the address of the diagram in the frame URL. The frame fetches it itself:
+      // it runs on Grafana's origin, so the request carries the session and the datasource proxy
+      // adds the credentials of the topology service.
+      (function () {
+        var status = document.getElementById("status");
+        var source = new URLSearchParams(window.location.search).get("src");
+        if (!source) {
+          status.textContent = "no diagram address was given";
           return;
         }
-        var data = event.data;
-        if (!data || data.type !== "siterm-topology") {
-          return;
+        var attempt = 0;
+        function load() {
+          fetch(source, { headers: { Accept: "application/json" } })
+            .then(function (response) {
+              if (!response.ok) {
+                throw new Error("HTTP " + response.status);
+              }
+              return response.json();
+            })
+            .then(function (diagram) {
+              status.remove();
+              window.SiteRMTopology.receive(diagram);
+              window.parent.postMessage({ type: "siterm-topology-rendered" }, window.location.origin);
+            })
+            .catch(function (error) {
+              attempt += 1;
+              if (attempt < 6) {
+                // The service builds the combined diagram in the background and answers 503 while
+                // it does, so a few tries over the first minute are needed.
+                setTimeout(load, 10000);
+                return;
+              }
+              status.textContent = "the topology is not available (" + error.message + ")";
+            });
         }
-        if (window.SiteRMTopology.receive(data.diagram)) {
-          window.parent.postMessage({ type: "siterm-topology-rendered" }, window.location.origin);
-        }
-      });
-      window.parent.postMessage({ type: "siterm-topology-ready" }, window.location.origin);
+        load();
+      })();
     </script>
   </body>
 </html>
