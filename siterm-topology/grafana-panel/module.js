@@ -144,6 +144,10 @@ System.register(["react", "@grafana/data", "@grafana/runtime"], (exports) => {
           src: VIEWER,
           title: "SiteRM topology",
           ref: frame,
+          // The frame may load before this panel mounts, so its load event is the reliable signal.
+          onLoad: function () {
+            setState({ error: null, ready: true });
+          },
           style: { display: "block", width: "100%", height: "100%", border: "0", background: "#f4f5f7" },
         });
       };
