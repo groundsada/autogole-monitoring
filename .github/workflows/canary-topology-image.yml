@@ -5,18 +5,10 @@ name: "Canary SiteRM topology image"
 
 on:
   push:
-    branches: ['feature/archify-parity-topology']
+    branches: ["feature/archify-parity-topology"]
     paths-ignore:
-      - '**.md'
-      - 'LICENSE'
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: "Image tag to publish"
-        required: false
-        default: ""
-        type: "string"
-
+      - "**.md"
+      - "LICENSE"
 permissions:
   contents: read
   packages: write
@@ -26,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       IMAGE: ghcr.io/groundsada/autogole-monitoring
-      TAG: ${{ github.event.inputs.tag || format('canary-{0}', github.sha) }}
+      TAG: ${{ format('canary-{0}', github.sha) }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
