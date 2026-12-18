@@ -788,7 +788,8 @@ class GlobalTopology:
             if not data["sites"]:
                 return 502, errorPage(GLOBAL_NAME, "no site Frontend returned its topology"), "text/html; charset=utf-8"
             expanded = tuple(sorted(set(expand) & set(data["sites"])))
-            key = (expanded, full)
+            # The cache holds one page per view; the site pattern and the format are part of it.
+            key = (expanded, full, sites, wantJson)
             if key in self.pages:
                 return self.pages[key]
         result = self._render(data, expanded, full, wantJson, sites)
