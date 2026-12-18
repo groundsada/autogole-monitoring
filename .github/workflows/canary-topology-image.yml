@@ -1,0 +1,70 @@
+name: "Canary SiteRM topology image"
+
+# Builds the topology service image for a branch of this fork and publishes it to GHCR.
+# The service serves the SiteRM React Flow topology viewer; it never deploys anything.
+
+on:
+  push:
+    branches: ['feature/archify-parity-topology']
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Image tag to publish"
+        required: false
+        default: ""
+        type: "string"
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      IMAGE: ghcr.io/groundsada/autogole-monitoring
+      TAG: ${{ github.event.inputs.tag || format('canary-{0}', github.sha) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and test the image
+        uses: docker/build-push-action@v6
+        with:
+          context: siterm-topology
+          file: siterm-topology/Dockerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          provenance: false
+          tags: topology-canary-test:local
+
+      - name: Run the service tests in the image
+        run: docker run --rm topology-canary-test:local python3 /opt/test_topoproxy.py
+
+      - name: Publish the image
+        uses: docker/build-push-action@v6
+        with:
+          context: siterm-topology
+          file: siterm-topology/Dockerfile
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: ${{ env.IMAGE }}:${{ env.TAG }}
+
+      - name: Report the image
+        run: |
+          echo "${{ env.IMAGE }}:${{ env.TAG }}" >> "$GITHUB_STEP_SUMMARY"
+          docker buildx imagetools inspect "${{ env.IMAGE }}:${{ env.TAG }}"

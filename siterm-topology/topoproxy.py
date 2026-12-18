@@ -19,14 +19,12 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections import deque
 from concurrent.futures import ThreadPoolExecutor
-from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import NamedTuple
 
-# SiteRM's own diagram builder and Archify renderer, copied into the image at a pinned siterm commit (see Dockerfile).
-from SiteRMLibs.ArchifyTopology import ArchifyRenderError, ArchifyUnavailable, buildDiagram, portKey, renderDiagramHTML
+# SiteRM's own diagram builder, copied into the image at a pinned siterm commit (see Dockerfile).
+from SiteRMLibs.TopologyDiagram import buildDiagram, portKey
 from yaml import YAMLError, safe_load
 
 REPO_DIR = os.environ.get("TOPO_REPO_DIR", "/siterm-repo/rm-configs")
@@ -53,8 +51,10 @@ WORLD_NAME = "SiteRM world map"
 MAX_EXPANDED = 64
 GLOBAL_PAGE_CACHE = 64
 GLOBAL_WORKERS = int(os.environ.get("TOPO_GLOBAL_WORKERS", "8"))
-GLOBAL_RENDER_TIMEOUT = int(os.environ.get("TOPO_GLOBAL_RENDER_TIMEOUT", "300"))
 WORLD_MAP_FILE = os.environ.get("WORLD_MAP_SVG", os.path.join(os.path.dirname(__file__), "world-map.svg"))
+VIEWER_DIR = os.environ.get("TOPO_VIEWER_DIR", os.path.join(os.path.dirname(__file__), "viewer"))
+ASSET_PATH = re.compile(r"^/(?:topology|global-topology|world-map)/assets/([A-Za-z0-9_.-]{1,64})$")
+FONT_BASE = "/assets/fonts/"
 WORLD_WIDTH = 1200
 WORLD_HEIGHT = 600
 WORLD_REFRESH = 300
@@ -68,11 +68,6 @@ NOTE_STYLE = (
     "border:1px solid var(--panel-border);border-radius:8px;background:var(--toolbar-menu-bg, var(--bg));color:var(--text-muted);font-size:11px"
 )
 # Collapsed sites are links (a sandboxed page cannot run scripts, but it may navigate itself): a transparent box over the node.
-EXPAND_STYLE = """
-svg a.st-expand rect { fill: transparent; stroke: transparent; stroke-width: 2.5; cursor: pointer; }
-svg a.st-expand:hover rect, svg a.st-expand:focus rect { stroke: var(--frontend-stroke); outline: none; }
-.st-note a { color: var(--frontend-stroke); }
-"""
 RESPONSE_HEADERS = {
     "Content-Security-Policy": "sandbox",
     "X-Content-Type-Options": "nosniff",
@@ -80,42 +75,9 @@ RESPONSE_HEADERS = {
 }
 # The combined page's site nodes are links that reload the frame; a sandbox with an opaque origin blocked that in Chromium.
 # allow-same-origin without allow-scripts still runs no script, so the page can do no more than follow its own links.
-GLOBAL_CSP = "sandbox allow-same-origin"
+# The viewer runs its own scripts and offers a download; the page is embedded in Grafana panels.
+GLOBAL_CSP = "sandbox allow-scripts allow-same-origin allow-downloads; default-src 'self' 'unsafe-inline' data:; font-src 'self'; img-src 'self' data:"
 # Scripts never run behind Grafana's proxy, so hide the viewer controls that would do nothing.
-STATIC_STYLE = "<style>.toolbar, .diagram-nav { display: none !important; }</style>"
-# Archify's click-to-inspect panel is built by its viewer script, which cannot run here. addDetails() adds a static
-# panel per device and link instead; clicking focuses the element (devices already have tabindex) and CSS shows it.
-SAFE_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
-LINK_GROUP = re.compile(r'<g data-siterm-link="(e\d+)">(.*?)</g>', re.DOTALL)
-# Archify's own edge drawing, kept when SiteRM did not redraw a device pair.
-PLAIN_EDGE = re.compile(r'<path (data-edge-from="[^"]*" data-edge-to="[^"]*"[^>]*?\sdata-edge-id="(e\d+)"[^>]*)/>')
-DETAILS_STYLE = """
-svg [data-node-id], svg [data-siterm-link], svg path[data-edge-id][tabindex] { cursor: pointer; }
-svg [data-node-id]:focus, svg [data-siterm-link]:focus, svg path[data-edge-id]:focus {
-  outline: none; filter: drop-shadow(0 0 6px var(--frontend-stroke));
-}
-svg .st-hit { fill: none; stroke: transparent; stroke-width: 12; pointer-events: stroke; }
-.st-detail {
-  display: none; position: fixed; top: 12px; left: 12px; z-index: 50; box-sizing: border-box;
-  width: min(340px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow: auto; padding: 12px 14px;
-  background: var(--toolbar-menu-bg, var(--bg)); border: 1px solid var(--panel-border); border-radius: 10px; color: var(--text);
-  font-size: 12px; line-height: 1.4; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); outline: none;
-}
-.st-detail:hover, .st-detail:focus { display: block; }
-.st-detail .st-kind { color: var(--frontend-stroke); font-size: 10px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
-.st-detail h4 { margin: 2px 0; font-size: 15px; overflow-wrap: anywhere; }
-.st-detail h5 { margin: 12px 0 4px; color: var(--text-muted); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; }
-.st-detail p { margin: 0; color: var(--text-muted); overflow-wrap: anywhere; }
-.st-detail ul { margin: 0; padding: 0; list-style: none; }
-.st-detail li { padding: 4px 0; border-top: 1px solid var(--panel-border); overflow-wrap: anywhere; }
-.st-detail li small { display: block; color: var(--text-muted); }
-.st-detail .st-reach { display: flex; gap: 8px; margin-top: 10px; }
-.st-detail .st-reach span { flex: 1; padding: 4px 8px; border: 1px solid var(--panel-border); border-radius: 6px; }
-.st-detail .st-reach b { float: right; }
-.st-detail .st-hint { margin-top: 10px; color: var(--text-dim); font-size: 11px; }
-"""
-
-
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """Refuse redirects so the bearer token is never sent to another host."""
 
@@ -242,165 +204,9 @@ class SiteMap:
         return self.all().get(site)
 
 
-class DiagramParser(HTMLParser):
-    """Collect the devices, links (with their SiteRM tooltips) and legend labels of an Archify diagram's SVG."""
-
-    def __init__(self):
-        super().__init__(convert_charrefs=True)
-        self.nodes = {}
-        self.edges = {}
-        self.kinds = {}
-        self._edge = None
-        self._title = None
-
-    def handle_starttag(self, tag, attrs):
-        attrs = dict(attrs)
-        nodeId, edgeId = attrs.get("data-node-id") or "", attrs.get("data-edge-id") or ""
-        if tag == "g" and SAFE_ID.match(nodeId):
-            node = {"label": attrs.get("data-node-label") or nodeId, "sublabel": attrs.get("data-node-sublabel") or "", "kind": attrs.get("data-node-kind") or ""}
-            self.nodes.setdefault(nodeId, node)
-        elif attrs.get("data-legend-kind") and attrs.get("data-legend-label"):
-            self.kinds.setdefault(attrs["data-legend-kind"], attrs["data-legend-label"])
-        elif SAFE_ID.match(edgeId) and attrs.get("data-edge-from") and attrs.get("data-edge-to"):
-            edge = self.edges.setdefault(edgeId, {"from": attrs["data-edge-from"], "to": attrs["data-edge-to"], "lines": [], "bundles": []})
-            # SiteRM draws one path per physical link and port-channel rings as ellipses, each with a <title>.
-            self._edge = (tag, edge["bundles"] if tag == "ellipse" else edge["lines"])
-        elif tag == "title" and self._edge:
-            self._title = []
-
-    def handle_data(self, data):
-        if self._title is not None:
-            self._title.append(data)
-
-    def handle_endtag(self, tag):
-        if tag == "title" and self._title is not None:
-            text = " ".join("".join(self._title).split())
-            if text and text not in self._edge[1]:
-                self._edge[1].append(text)
-            self._title = None
-        elif self._edge and tag == self._edge[0]:
-            self._edge = None
-
-
 def _plural(count, noun):
     """Return '1 link' or '3 links'."""
     return f"{count} {noun}{'' if count == 1 else 's'}"
-
-
-def _reach(start, adjacency):
-    """Return how many devices are reachable from start along the diagram's edge direction."""
-    seen, queue = {start}, deque([start])
-    while queue:
-        for nxt in adjacency.get(queue.popleft(), ()):
-            if nxt not in seen:
-                seen.add(nxt)
-                queue.append(nxt)
-    return len(seen) - 1
-
-
-def _items(rows):
-    """Return a <ul> of (bold title, [detail lines]) rows; all text is escaped."""
-    lis = []
-    for title, details in rows:
-        head = f"<b>{html.escape(title)}</b>" if title else ""
-        lis.append("<li>" + head + "".join(f"<small>{html.escape(line)}</small>" for line in details) + "</li>")
-    return "<ul>" + "".join(lis) + "</ul>"
-
-
-def _panel(panelId, kind, title, subtitle, body):
-    """Return one hidden details panel; tabindex keeps it open while it is clicked (see DETAILS_STYLE)."""
-    return (
-        f'<div class="st-detail" id="{panelId}" tabindex="-1" role="region" aria-label="{html.escape(title)} details">'
-        f'<div class="st-kind">{html.escape(kind)}</div><h4>{html.escape(title)}</h4><p>{html.escape(subtitle)}</p>{body}'
-        '<p class="st-hint">Click outside this panel to close it.</p></div>'
-    )
-
-
-def _focusRules(focused, panelId, keep):
-    """Return the CSS that shows a panel while its element has focus and dims the devices and links not in keep."""
-    selectors = [f'[data-node-id="{nodeId}"]' for nodeId in keep["nodes"]] + [f'[data-siterm-link="{e}"], [data-edge-id="{e}"]' for e in keep["edges"]]
-    when = f"body:has({focused}:focus)"
-    dimmed = "svg :is([data-node-id], [data-siterm-link], path[data-edge-id][tabindex])"
-    return f"{when} #{panelId} {{ display: block; }}\n{when} {dimmed}:not({', '.join(selectors)}) {{ opacity: 0.25; }}"
-
-
-def _nodeDetails(nodeId, diagram, adjacency):
-    """Return the panel and CSS for one device: like Archify's own panel, with the SiteRM link details of each neighbour."""
-    nodes, edges = diagram["nodes"], diagram["edges"]
-    node = nodes[nodeId]
-    panelId = f"st-d-n-{nodeId}"
-    body = (
-        f'<div class="st-reach"><span>Upstream <b>{_reach(nodeId, adjacency["up"])}</b></span>'
-        f"<span>Downstream <b>{_reach(nodeId, adjacency['down'])}</b></span></div>"
-    )
-    keep = {"nodes": [nodeId], "edges": []}
-    for heading, own, other in (("Outgoing", "from", "to"), ("Incoming", "to", "from")):
-        rows = [(edgeId, edge) for edgeId, edge in edges.items() if edge[own] == nodeId]
-        if rows:
-            body += f"<h5>{heading} &middot; {len(rows)}</h5>" + _items((nodes[edge[other]]["label"], edge["lines"] + edge["bundles"]) for _, edge in rows)
-        keep["nodes"] += [edge[other] for _, edge in rows]
-        keep["edges"] += [edgeId for edgeId, _ in rows]
-    kind = diagram["kinds"].get(node["kind"], node["kind"] or "Device")
-    return _panel(panelId, kind, node["label"], node["sublabel"], body), _focusRules(f'svg [data-node-id="{nodeId}"]', panelId, keep)
-
-
-def _edgeDetails(edgeId, diagram):
-    """Return the panel and CSS for one device pair: its endpoints, physical links and port-channels."""
-    nodes, edge = diagram["nodes"], diagram["edges"][edgeId]
-    ends = (nodes[edge["from"]], nodes[edge["to"]])
-    panelId = f"st-d-e-{edgeId}"
-    subtitle = ", ".join([_plural(len(edge["lines"]), "link")] + ([_plural(len(edge["bundles"]), "port-channel")] if edge["bundles"] else []))
-    body = "<h5>Endpoints</h5>" + _items((end["label"], [end["sublabel"]] if end["sublabel"] else []) for end in ends)
-    if edge["lines"]:
-        body += f"<h5>Links &middot; {len(edge['lines'])}</h5>" + _items(("", [line]) for line in edge["lines"])
-    if edge["bundles"]:
-        body += f"<h5>Port-channels &middot; {len(edge['bundles'])}</h5>" + _items(("", [bundle]) for bundle in edge["bundles"])
-    keep = {"nodes": [edge["from"], edge["to"]], "edges": [edgeId]}
-    focused = f':is([data-siterm-link="{edgeId}"], path[data-edge-id="{edgeId}"][tabindex])'
-    return _panel(panelId, "Link", f"{ends[0]['label']} ↔ {ends[1]['label']}", subtitle, body), _focusRules(focused, panelId, keep)
-
-
-def _focusableLink(match, diagram):
-    """Make one SiteRM link group focusable, with a wider invisible stroke under its thin lines so it is easy to click."""
-    edgeId, inner = match.group(1), match.group(2)
-    edge = diagram["edges"].get(edgeId)
-    if edge is None:
-        return match.group(0)
-    hits = "".join(f'<path class="st-hit" d="{d}"/>' for d in re.findall(r'<path [^>]*?\sd="([^"]*)"', inner))
-    label = f"Details of the links between {diagram['nodes'][edge['from']]['label']} and {diagram['nodes'][edge['to']]['label']}"
-    return f'<g data-siterm-link="{edgeId}" tabindex="0" role="button" aria-label="{html.escape(label)}">{hits}{inner}</g>'
-
-
-def addDetails(page):
-    """Add a static details panel for every device and link of an Archify page, shown on click without any script.
-
-    Returns the page unchanged if it has no diagram this understands (for example an older SiteRM version).
-    """
-    svgStart = page.find("<svg viewBox")
-    svgEnd = page.find("</svg>", svgStart) if svgStart >= 0 else -1
-    if svgEnd < 0:
-        return page
-    parser = DiagramParser()
-    parser.feed(page[svgStart:svgEnd])
-    parser.close()
-    nodes = parser.nodes
-    edges = {edgeId: edge for edgeId, edge in parser.edges.items() if edge["from"] in nodes and edge["to"] in nodes}
-    if not nodes:
-        return page
-    diagram = {"nodes": nodes, "edges": edges, "kinds": parser.kinds}
-    adjacency = {"up": {}, "down": {}}
-    for edge in edges.values():
-        adjacency["down"].setdefault(edge["from"], []).append(edge["to"])
-        adjacency["up"].setdefault(edge["to"], []).append(edge["from"])
-    details = [_nodeDetails(nodeId, diagram, adjacency) for nodeId in nodes] + [_edgeDetails(edgeId, diagram) for edgeId in edges]
-    svg = LINK_GROUP.sub(lambda match: _focusableLink(match, diagram), page[svgStart:svgEnd])
-    svg = PLAIN_EDGE.sub(lambda match: f'<path {match.group(1)} tabindex="0"/>' if match.group(2) in edges else match.group(0), svg)
-    style = '<style id="siterm-details">' + DETAILS_STYLE + "\n".join(rule for _, rule in details) + "\n</style>"
-    panels = '<div id="siterm-details-panels">' + "".join(panel for panel, _ in details) + "</div>"
-    page = page[:svgStart] + svg + page[svgEnd:]
-    bodyEnd = page.rfind("</body>")
-    page = page[:bodyEnd] + panels + page[bodyEnd:] if bodyEnd >= 0 else page + panels
-    return page.replace("</head>", style + "</head>", 1)
 
 
 def _fetch(base, site, tokenFile, resource, accept):
@@ -416,17 +222,52 @@ def _fetch(base, site, tokenFile, resource, accept):
     return body
 
 
-def _staticPage(page):
-    """Add the details panels and hide the controls that need scripts."""
-    return addDetails(page).replace("</head>", STATIC_STYLE + "</head>", 1)
+def fetchDiagram(base, site, tokenFile, pathId):
+    """Fetch the diagram JSON of one site from its Frontend."""
+    query = {"path": pathId} if pathId else {}
+    body = _fetch(base, site, tokenFile, f"topo/graph?{urllib.parse.urlencode(query)}", "application/json")
+    diagram = json.loads(body)
+    if not isinstance(diagram, dict) or not isinstance(diagram.get("nodes"), list):
+        raise ValueError("the Frontend did not return a diagram")
+    return diagram
 
 
-def fetchTopology(base, site, tokenFile, pathId):
-    """Fetch the Archify topology page of one site from its Frontend."""
-    # Graph only: the legend, health and link cards stay on the SiteRM web UI.
-    query = {"view": "graph", **({"path": pathId} if pathId else {})}
-    body = _fetch(base, site, tokenFile, f"topo/archify?{urllib.parse.urlencode(query)}", "text/html")
-    return _staticPage(body.decode("utf-8", errors="replace")).encode()
+def viewerPage(diagram, title, note=""):
+    """Return the viewer page for a diagram: the JSON inline, the viewer loaded from this service."""
+    payload = json.dumps(diagram).replace("<", "\\u003c").replace(">", "\\u003e")
+    safeTitle = html.escape(str(title))
+    noteHtml = f'<p class="note">{html.escape(note)}</p>' if note else ""
+    return (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        f"<title>{safeTitle}</title>"
+        '<link rel="stylesheet" href="assets/topology.bundle.css">'
+        "<style>body{margin:0;padding:1rem;background:#f4f5f7}.note{color:#5b6474;font-size:.875rem;margin:0 0 .5rem}</style>"
+        "</head><body>"
+        f"{noteHtml}"
+        '<div id="topo"></div>'
+        f'<script type="application/json" id="siterm-diagram">{payload}</script>'
+        '<script src="assets/topology.bundle.js"></script>'
+        "<script>SiteRMTopology.render(document.getElementById('topo'), JSON.parse(document.getElementById('siterm-diagram').textContent));</script>"
+        "</body></html>"
+    ).encode("utf-8")
+
+
+def serveAsset(name):
+    """Return (body, contentType) of one viewer asset, or (None, None) when it does not exist."""
+    path = os.path.join(VIEWER_DIR, name)
+    if not os.path.isfile(path):
+        return None, None
+    with open(path, "rb") as fd:
+        body = fd.read()
+    if name.endswith(".css"):
+        # The fonts sit in their own directory here, but next to the stylesheet on the Frontend.
+        body = body.replace(FONT_BASE.encode(), b"fonts/")
+        return body, "text/css; charset=utf-8"
+    if name.endswith(".js"):
+        return body, "text/javascript; charset=utf-8"
+    if name.endswith(".woff2"):
+        return body, "font/woff2"
+    return body, "application/octet-stream"
 
 
 def fetchTopologyJson(base, site, tokenFile):
@@ -553,22 +394,6 @@ def collapseSites(merged, sites, expanded):
 def _expandQuery(sites):
     """Return the relative URL of the combined page with these sites expanded (all collapsed when empty)."""
     return "?" + urllib.parse.urlencode({"expand": ",".join(sorted(sites))}) if sites else "?"
-
-
-def _expandLinks(page, diagram, expanded):
-    """Make every collapsed site node a link that expands it, keeping the sites already expanded."""
-    boxes = []
-    for comp in diagram["ir"]["components"]:
-        if comp["type"] != "frontend":
-            continue
-        (posX, posY), (width, height) = comp["pos"], comp["size"]
-        href = html.escape(_expandQuery(set(expanded) | {comp["label"]}))
-        label = html.escape(f"Expand {comp['label']}")
-        boxes.append(f'<a class="st-expand" href="{href}" aria-label="{label}"><title>{label}</title><rect x="{posX:g}" y="{posY:g}" width="{width:g}" height="{height:g}" rx="8"/></a>')
-    svgEnd = page.find("</svg>", page.find("<svg viewBox"))
-    if not boxes or svgEnd < 0:
-        return page
-    return page[:svgEnd] + "".join(boxes) + page[svgEnd:]
 
 
 def _note(expanded, full, failures, total):
@@ -843,9 +668,9 @@ def _frontendError(ex):
     if ex.code in (401, 403):
         return f"the Frontend rejected the monitoring token (HTTP {ex.code})"
     if ex.code == 404:
-        return "the Frontend has no topology yet, or runs a SiteRM version without /topo/archify (HTTP 404)"
+        return "the Frontend has no topology yet, or runs a SiteRM version without /topo/graph (HTTP 404)"
     if ex.code == 422:
-        return "the Frontend runs a SiteRM version without the graph view of /topo/archify (HTTP 422)"
+        return "the Frontend rejected the topology filters (HTTP 422)"
     return f"the Frontend returned HTTP {ex.code}"
 
 
@@ -873,7 +698,8 @@ class TopologyCache:
         if not os.path.isfile(target.tokenFile):
             return 503, errorPage(site, "oidcgen has no token for this site yet (is its Frontend reachable?)")
         try:
-            page = fetchTopology(target.base, site, target.tokenFile, pathId)
+            diagram = fetchDiagram(target.base, site, target.tokenFile, pathId)
+            page = viewerPage(diagram, diagram.get("title", site))
         except urllib.error.HTTPError as ex:
             status, ttl, page = 502, ERROR_TTL, errorPage(site, _frontendError(ex))
         except (OSError, ValueError) as ex:
@@ -1019,16 +845,13 @@ class GlobalTopology:
     def _render(data, expanded, full):
         """Render one view: collapsed sites (except expanded) as clickable site nodes, or every device when full."""
         topology = data["merged"] if full else collapseSites(data["merged"], data["sites"], expanded)
-        diagram = buildDiagram(topology, GLOBAL_NAME, cards=False)
         try:
-            page = _staticPage(renderDiagramHTML(diagram, timeout=GLOBAL_RENDER_TIMEOUT))
-        except (ArchifyUnavailable, ArchifyRenderError) as ex:
-            print(f"Combined topology render failed: {ex}", flush=True)
-            return 502, errorPage(GLOBAL_NAME, f"the diagram could not be rendered ({type(ex).__name__})")
-        page = _expandLinks(page, diagram, expanded).replace("</head>", f"<style>{EXPAND_STYLE}</style></head>", 1)
+            diagram = buildDiagram(topology, GLOBAL_NAME, None, None, cards=False)
+        except Exception as ex:  # pylint: disable=broad-except
+            print(f"Combined topology build failed: {type(ex).__name__}: {ex}", flush=True)
+            return 502, errorPage(GLOBAL_NAME, "the combined diagram could not be built")
         note = _note(expanded, full, data["failures"], data["total"])
-        bodyEnd = page.rfind("</body>")
-        return 200, (page[:bodyEnd] + note + page[bodyEnd:] if bodyEnd >= 0 else page + note).encode()
+        return 200, viewerPage(diagram, GLOBAL_NAME, note)
 
 
 def authorized(header):
@@ -1062,6 +885,14 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not authorized(self.headers.get("Authorization")):
             self._send(401, b"unauthorized", "text/plain")
+            return
+        asset = ASSET_PATH.match(url.path)
+        if asset:
+            body, contentType = serveAsset(asset.group(1))
+            if body is None:
+                self._send(404, b"not found", "text/plain")
+                return
+            self._send(200, body, contentType, csp=GLOBAL_CSP)
             return
         if url.path == GLOBAL_PATH:
             query = urllib.parse.parse_qs(url.query)
