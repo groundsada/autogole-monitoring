@@ -24,6 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import NamedTuple
 
 # SiteRM's own diagram builder, copied into the image at a pinned siterm commit (see Dockerfile).
+import sensomodel
 from SiteRMLibs.TopologyDiagram import buildDiagram, portKey
 from yaml import YAMLError, safe_load
 
@@ -49,6 +50,8 @@ GLOBAL_NAME = "All SiteRM sites"
 WORLD_NAME = "SiteRM world map"
 # Expanded site lists longer than this are cut (each name is at most 128 characters, see REQUEST_PATH).
 MAX_EXPANDED = 64
+# The number of sites whose model is fetched for the combined diagram.
+MAX_SITES = 64
 GLOBAL_PAGE_CACHE = 64
 GLOBAL_WORKERS = int(os.environ.get("TOPO_GLOBAL_WORKERS", "8"))
 WORLD_MAP_FILE = os.environ.get("WORLD_MAP_SVG", os.path.join(os.path.dirname(__file__), "world-map.svg"))

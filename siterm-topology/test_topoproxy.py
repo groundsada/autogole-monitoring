@@ -296,5 +296,50 @@ class TestModel(unittest.TestCase):
         self.assertEqual(collapsed["core0"]["DeviceInfo"]["type"], "cloud")
         self.assertEqual(collapsed["core0"]["topo"]["port9"]["device"], "A")
 
+class TestModelTopology(unittest.TestCase):
+    """The combined diagram built from the models."""
+
+    class FakeSites:
+        """A site map with one site."""
+
+        def all(self):
+            """Return the one site."""
+            return {"SITE_A": topoproxy.SiteTarget("https://fe.example", "/tmp/token", "example", 1.0, 2.0)}
+
+    def test_the_combined_view_comes_from_the_models(self):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "model-fixture.ttl"), encoding="utf-8") as fd:
+            model = fd.read()
+        topology = topoproxy.ModelTopology(self.FakeSites())
+        topology._fetchModel = lambda site, target: model
+        status, body, contentType = topology.get(False, True)
+        self.assertEqual(status, 200)
+        self.assertEqual(contentType, "application/json")
+        payload = json.loads(body)
+        # A device only this site reaches is folded into the site node.
+        labels = sorted(node["label"] for node in payload["nodes"])
+        self.assertEqual(labels, ["SITE_A"])
+        self.assertEqual(payload["sites"], ["SITE_A"])
+
+    def test_the_full_view_keeps_every_device(self):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "model-fixture.ttl"), encoding="utf-8") as fd:
+            model = fd.read()
+        topology = topoproxy.ModelTopology(self.FakeSites())
+        topology._fetchModel = lambda site, target: model
+        status, body, _ = topology.get(True, True)
+        self.assertEqual(status, 200)
+        labels = sorted(node["label"] for node in json.loads(body)["nodes"])
+        self.assertEqual(labels, ["core0", "sw0"])
+
+    def test_a_site_pattern_limits_the_view(self):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "model-fixture.ttl"), encoding="utf-8") as fd:
+            model = fd.read()
+        topology = topoproxy.ModelTopology(self.FakeSites())
+        topology._fetchModel = lambda site, target: model
+        status, body, _ = topology.get(False, True, "NOPE")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["nodes"], [])
+
+
+
 if __name__ == "__main__":
     unittest.main()
