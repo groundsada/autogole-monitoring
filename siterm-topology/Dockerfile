@@ -29,6 +29,11 @@ COPY world-map.svg /opt/world-map.svg
 COPY test_topoproxy.py /opt/test_topoproxy.py
 COPY grafana-panel/plugin.json grafana-panel/module.js grafana-panel/viewer.html /opt/grafana-panel/
 
+# Grafana loads an unsigned plugin only when every file is listed in MANIFEST.txt with its checksum.
+RUN cd /opt/grafana-panel && \
+    { for file in $(find . -type f ! -name MANIFEST.txt | sed 's|^\./||' | sort); do echo "$file $(sha256sum "$file" | cut -d" " -f1)"; done; } > MANIFEST.txt && \
+    cat MANIFEST.txt
+
 ENV PYTHONPATH=/opt/lib \
     TOPO_VIEWER_DIR=/opt/viewer \
     WORLD_MAP_SVG=/opt/world-map.svg
