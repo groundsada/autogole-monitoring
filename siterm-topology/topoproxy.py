@@ -884,7 +884,13 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, b"ok", "text/plain")
             return
         if not authorized(self.headers.get("Authorization")):
-            self._send(401, b"unauthorized", "text/plain")
+            # The challenge lets a browser send the credentials itself.
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", 'Basic realm="SiteRM topology"')
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(b"unauthorized")))
+            self.end_headers()
+            self.wfile.write(b"unauthorized")
             return
         asset = ASSET_PATH.match(url.path)
         if asset:
