@@ -31,7 +31,7 @@ COPY grafana-panel/plugin.json grafana-panel/module.js grafana-panel/viewer.html
 
 # Grafana serves plugin files with a cache key of the plugin version, so every build stamps its
 # own version; otherwise browsers keep an older module.
-ARG PLUGIN_VERSION=$SITERM_REF
+ARG PLUGIN_VERSION=dev
 RUN cd /opt/grafana-panel && \
     sed -i "s/\"version\": \"[^\"]*\"/\"version\": \"$PLUGIN_VERSION\"/" plugin.json && \
     sed -i "s/var VERSION = \"[^\"]*\"/var VERSION = \"$PLUGIN_VERSION\"/" module.js && \
