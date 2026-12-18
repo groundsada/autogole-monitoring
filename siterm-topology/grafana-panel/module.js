@@ -50,17 +50,31 @@ System.register(['react', '@grafana/runtime'], function (exports, _react, _grafa
         var cancelled = false;
         diagram.current = null;
         setError(null);
-        runtime
-          .getBackendSrv()
-          .get(proxyUrl(options, site))
-          .then(function (data) {
-            if (cancelled) return;
-            diagram.current = data;
-            send();
-          })
-          .catch(function (err) {
-            if (!cancelled) setError(err && err.statusText ? err.statusText : 'the topology is not available');
-          });
+        // The service builds the combined diagram in the background and answers 503 while it
+        // does, so a few tries spread over the first minute are needed.
+        var attempt = 0;
+        function load() {
+          if (cancelled) return;
+          runtime
+            .getBackendSrv()
+            .get(proxyUrl(options, site))
+            .then(function (data) {
+              if (cancelled) return;
+              diagram.current = data;
+              setError(null);
+              send();
+            })
+            .catch(function (err) {
+              if (cancelled) return;
+              attempt += 1;
+              if (attempt < 6) {
+                setTimeout(load, 10000);
+                return;
+              }
+              setError(err && err.statusText ? err.statusText : 'the topology is not available');
+            });
+        }
+        load();
         return function () {
           cancelled = true;
         };
